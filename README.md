@@ -42,35 +42,51 @@ Build, filter, combine, deduplicate, shuffle, sort, and export custom Spotify pl
 - [Spotify Desktop](https://www.spotify.com/) + [Spicetify CLI](https://spicetify.app/)
 - [Node.js](https://nodejs.org/) (v18+ recommended)
 
-### Build & Deploy to Spicetify
+### Linux
 
 ```bash
-# 1. Install devDependencies (esbuild, typescript, @types/react)
+# 1. Grant write permissions for native Spotify installs (if not already done)
+sudo chmod a+wr /opt/spotify
+sudo chmod a+wr /opt/spotify/Apps -R
+
+# 2. Initialize Spicetify backup (first-time Spicetify setup only)
+spicetify backup apply
+
+# 3. Install dependencies, type-check, and deploy to ~/.config/spicetify/CustomApps/playlist-studio
 npm install
-
-# 2. Type-check
-npx tsc --noEmit
-
-# 3. Build bundle and copy dist/ to Spicetify CustomApps
+npm run typecheck
 npm run deploy
-```
 
-On Windows PowerShell (if `.ps1` execution policy blocks `npm`/`npx`):
-
-```powershell
-npm.cmd install
-.\node_modules\.bin\tsc.cmd --noEmit
-node build.mjs --deploy
-```
-
-### Register Custom App in Spicetify
-
-```bash
+# 4. Register and apply the Custom App
 spicetify config custom_apps playlist-studio
 spicetify apply
 ```
 
-> Note: `build.mjs` deploys `index.js`, `style.css`, and `manifest.json` to `%APPDATA%\spicetify\CustomApps\playlist-studio`. Adjust `spicetifyCustomAppDir` in `build.mjs` if you use macOS/Linux.
+### Windows (PowerShell)
+
+```powershell
+# 1. Install dependencies, type-check, and deploy to %APPDATA%\spicetify\CustomApps\playlist-studio
+npm install
+npm run typecheck
+npm run deploy
+
+# (If .ps1 execution policy blocks npm/npx)
+npm.cmd install
+.\node_modules\.bin\tsc.cmd --noEmit
+node build.mjs --deploy
+
+# 2. Register and apply the Custom App
+spicetify config custom_apps playlist-studio
+spicetify apply
+```
+
+> Note: `build.mjs` automatically detects your Spicetify `CustomApps` directory via `spicetify path userdata` (falling back to `$XDG_CONFIG_HOME/spicetify/CustomApps` or `~/.config/spicetify/CustomApps` on Linux/macOS, and `%APPDATA%\spicetify\CustomApps` on Windows). Set `SPICETIFY_CUSTOM_APPS_DIR` to override the target directory.
+
+### Contributor Notes / Panduan Kontributor
+
+For detailed Linux & Windows setup, troubleshooting, live-reload development (`npm run watch` + `spicetify watch -a`), and codebase architecture (in **English & Bahasa Indonesia**), see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Untuk panduan instalasi Linux & Windows lengkap, troubleshooting, alur pengembangan live-reload, dan arsitektur kode (**English & Bahasa Indonesia**), lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -93,6 +109,7 @@ playlist-studio/
 │   ├── storage.ts
 │   ├── style.css
 │   └── types.ts
+├── CONTRIBUTING.md
 ├── build.mjs
 ├── manifest.json
 ├── package.json

@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "deploy": "node build.mjs --deploy"
+    "deploy": "node build.mjs --deploy",
+    "watch": "node build.mjs --deploy --watch",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
