@@ -1,8 +1,8 @@
 import SpicetifyReact from "react";
 import { fmt, getT } from "../i18n";
-import { getLibraryPlaylists } from "../spotifyApi";
 import { getStarterTemplates } from "../storage";
-import type { Language, PlaylistSummary, SavedWorkflow, TrackItem } from "../types";
+import type { Language, PlaylistTargetRef, SavedWorkflow, TrackItem } from "../types";
+import { PlaylistMultiPicker } from "./PlaylistMultiPicker";
 
 const React = SpicetifyReact;
 const { useEffect, useRef, useState } = React;
@@ -334,7 +334,6 @@ export function SavePlaylistModal({
   trackCount,
   onClose,
   onSaveNew,
-  onUpdateExisting,
 }: {
   open: boolean;
   lang: Language;
@@ -342,16 +341,10 @@ export function SavePlaylistModal({
   trackCount: number;
   onClose: () => void;
   onSaveNew: (name: string) => Promise<void>;
-  onUpdateExisting: (uri: string, name: string, mode: "append" | "replace", skipDupes: boolean) => Promise<void>;
 }) {
   const t = getT(lang);
-  const [mode, setMode] = useState<"new" | "existing">("new");
   const [newName, setNewName] = useState(defaultName);
   const [nameInvalid, setNameInvalid] = useState(false);
-  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
-  const [targetUri, setTargetUri] = useState("");
-  const [updateMode, setUpdateMode] = useState<"append" | "replace">("append");
-  const [skipDupes, setSkipDupes] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -359,42 +352,22 @@ export function SavePlaylistModal({
       setNewName(defaultName || "Playlist Studio Mix");
       setNameInvalid(false);
       setSaving(false);
-      getLibraryPlaylists()
-        .then((list) => {
-          const owned = list.filter((p) => p.isOwned);
-          const final = owned.length > 0 ? owned : list;
-          setPlaylists(final);
-          if (final.length > 0 && !targetUri) setTargetUri(final[0].uri);
-        })
-        .catch(() => {});
     }
   }, [open, defaultName]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (mode === "new") {
-      if (!newName.trim()) {
-        setNameInvalid(true);
-        e.currentTarget.querySelector<HTMLInputElement>("#ps-new-pl-name")?.focus();
-        return;
-      }
-      setSaving(true);
-      try {
-        await onSaveNew(newName.trim());
-        onClose();
-      } finally {
-        setSaving(false);
-      }
-    } else {
-      if (!targetUri) return;
-      const chosen = playlists.find((p) => p.uri === targetUri);
-      setSaving(true);
-      try {
-        await onUpdateExisting(targetUri, chosen?.name || "Playlist", updateMode, skipDupes);
-        onClose();
-      } finally {
-        setSaving(false);
-      }
+    if (!newName.trim()) {
+      setNameInvalid(true);
+      e.currentTarget.querySelector<HTMLInputElement>("#ps-new-pl-name")?.focus();
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSaveNew(newName.trim());
+      onClose();
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -406,90 +379,29 @@ export function SavePlaylistModal({
       title={`${t.modals.savePlaylistTitle} (${trackCount})`}
       closeLabel={t.modals.close}
     >
-      <div className="ps-seg-tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "new"}
-          className={`ps-seg-tab ${mode === "new" ? "is-active" : ""}`}
-          onClick={() => setMode("new")}
-        >
-          {t.modals.modeNew}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "existing"}
-          className={`ps-seg-tab ${mode === "existing" ? "is-active" : ""}`}
-          onClick={() => setMode("existing")}
-        >
-          {t.modals.modeExisting}
-        </button>
-      </div>
-
       <form className="ps-form" noValidate onSubmit={handleSubmit}>
-        {mode === "new" ? (
-          <div className="ps-field">
-            <label htmlFor="ps-new-pl-name">{t.modals.newPlaylistName}</label>
-            <input
-              id="ps-new-pl-name"
-              type="text"
-              required
-              autoFocus
-              value={newName}
-              aria-invalid={nameInvalid ? "true" : "false"}
-              aria-describedby={nameInvalid ? "ps-new-pl-err" : undefined}
-              onChange={(e) => {
-                setNewName(e.target.value);
-                if (nameInvalid && e.target.value.trim()) setNameInvalid(false);
-              }}
-              onBlur={() => setNameInvalid(!newName.trim())}
-            />
-            {nameInvalid && (
-              <div id="ps-new-pl-err" className="ps-error-msg">
-                {t.modals.newPlaylistNameReq}
-              </div>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="ps-field">
-              <label htmlFor="ps-target-pl">{t.modals.targetPlaylist}</label>
-              <select
-                id="ps-target-pl"
-                value={targetUri}
-                onChange={(e) => setTargetUri(e.target.value)}
-              >
-                {playlists.map((p) => (
-                  <option key={p.uri} value={p.uri}>
-                    {p.name} ({p.total})
-                  </option>
-                ))}
-              </select>
+        <div className="ps-field">
+          <label htmlFor="ps-new-pl-name">{t.modals.newPlaylistName}</label>
+          <input
+            id="ps-new-pl-name"
+            type="text"
+            required
+            autoFocus
+            value={newName}
+            aria-invalid={nameInvalid ? "true" : "false"}
+            aria-describedby={nameInvalid ? "ps-new-pl-err" : undefined}
+            onChange={(e) => {
+              setNewName(e.target.value);
+              if (nameInvalid && e.target.value.trim()) setNameInvalid(false);
+            }}
+            onBlur={() => setNameInvalid(!newName.trim())}
+          />
+          {nameInvalid && (
+            <div id="ps-new-pl-err" className="ps-error-msg">
+              {t.modals.newPlaylistNameReq}
             </div>
-            <div className="ps-field">
-              <label htmlFor="ps-update-mode">{t.modals.updateMode}</label>
-              <select
-                id="ps-update-mode"
-                value={updateMode}
-                onChange={(e) => setUpdateMode(e.target.value as "append" | "replace")}
-              >
-                <option value="append">{t.modals.updateAppend}</option>
-                <option value="replace">{t.modals.updateReplace}</option>
-              </select>
-            </div>
-            {updateMode === "append" && (
-              <label className="ps-checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={skipDupes}
-                  onChange={(e) => setSkipDupes(e.target.checked)}
-                />
-                <span>{t.modals.skipDuplicates}</span>
-              </label>
-            )}
-          </>
-        )}
+          )}
+        </div>
 
         <div className="ps-dialog-actions">
           <button type="button" className="ps-btn-secondary" onClick={onClose} disabled={saving}>
@@ -497,6 +409,112 @@ export function SavePlaylistModal({
           </button>
           <button type="submit" className="ps-btn-primary" disabled={saving}>
             {saving ? t.modals.saving : t.modals.savePlaylistBtn}
+          </button>
+        </div>
+      </form>
+    </NativeDialog>
+  );
+}
+
+export function AddToExistingPlaylistsModal({
+  open,
+  lang,
+  trackCount,
+  onClose,
+  onApply,
+}: {
+  open: boolean;
+  lang: Language;
+  trackCount: number;
+  onClose: () => void;
+  onApply: (
+    targets: PlaylistTargetRef[],
+    mode: "append" | "replace",
+    skipDupes: boolean
+  ) => Promise<void>;
+}) {
+  const t = getT(lang);
+  const [targets, setTargets] = useState<PlaylistTargetRef[]>([]);
+  const [updateMode, setUpdateMode] = useState<"append" | "replace">("append");
+  const [skipDupes, setSkipDupes] = useState(true);
+  const [selectionError, setSelectionError] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setSelectionError(false);
+      setSaving(false);
+    }
+  }, [open]);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (targets.length === 0) {
+      setSelectionError(true);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onApply(targets, updateMode, skipDupes);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <NativeDialog
+      open={open}
+      onClose={onClose}
+      titleId="ps-add-existing-pl-title"
+      title={fmt(t.modals.addToExistingTitle, { n: trackCount })}
+      closeLabel={t.modals.close}
+    >
+      <form className="ps-form" noValidate onSubmit={handleSubmit}>
+        <PlaylistMultiPicker
+          lang={lang}
+          idPrefix="ps-modal-mpl"
+          selectedTargets={targets}
+          onChangeTargets={(next) => {
+            setTargets(next);
+            if (selectionError && next.length > 0) setSelectionError(false);
+          }}
+        />
+        {selectionError && (
+          <div className="ps-error-msg">{t.modals.targetPlaylistsReq}</div>
+        )}
+
+        <div className="ps-field">
+          <label htmlFor="ps-existing-update-mode">{t.modals.updateMode}</label>
+          <select
+            id="ps-existing-update-mode"
+            value={updateMode}
+            onChange={(e) => setUpdateMode(e.target.value as "append" | "replace")}
+          >
+            <option value="append">{t.modals.updateAppend}</option>
+            <option value="replace">{t.modals.updateReplace}</option>
+          </select>
+        </div>
+
+        {updateMode === "append" && (
+          <label className="ps-checkbox-row">
+            <input
+              type="checkbox"
+              checked={skipDupes}
+              onChange={(e) => setSkipDupes(e.target.checked)}
+            />
+            <span>{t.modals.skipDuplicates}</span>
+          </label>
+        )}
+
+        <div className="ps-dialog-actions">
+          <button type="button" className="ps-btn-secondary" onClick={onClose} disabled={saving}>
+            {t.modals.cancel}
+          </button>
+          <button type="submit" className="ps-btn-primary" disabled={saving || targets.length === 0}>
+            {saving
+              ? t.modals.saving
+              : fmt(t.modals.applyAddPlaylistsBtn, { n: targets.length })}
           </button>
         </div>
       </form>

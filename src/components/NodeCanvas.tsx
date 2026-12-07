@@ -41,7 +41,7 @@ export const PALETTE_GROUPS: { category: NodeCategory; types: NodeType[] }[] = [
   },
   {
     category: "output",
-    types: ["output"],
+    types: ["output", "addToPlaylist"],
   },
 ];
 
@@ -59,7 +59,7 @@ export function getNodeCategory(type: NodeType): NodeCategory {
     return "source";
   }
   if (type === "metadataFilter" || type === "addedDateFilter") return "filter";
-  if (type === "output") return "output";
+  if (type === "output" || type === "addToPlaylist") return "output";
   return "processing";
 }
 
@@ -206,6 +206,17 @@ function summarizeNode(node: StudioNode, lang: Language): string {
     case "output": {
       const d = node.data as StudioNode<"output">["data"];
       return d.label || "Final Playlist";
+    }
+    case "addToPlaylist": {
+      const d = node.data as StudioNode<"addToPlaylist">["data"];
+      if (!d.targets || d.targets.length === 0) {
+        return t.inspector.chooseTargetPlaylists;
+      }
+      if (d.targets.length === 1) {
+        return d.mode === "replace" ? `${d.targets[0].name} (Replace)` : d.targets[0].name;
+      }
+      const countText = fmt(t.inspector.selectedPlaylistsCount, { n: d.targets.length });
+      return d.mode === "replace" ? `${countText} (Replace)` : countText;
     }
     default:
       return getNodeMeta(lang, node.type).desc;

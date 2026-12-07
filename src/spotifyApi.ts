@@ -517,19 +517,83 @@ export async function createPlaylistWithTracks(name: string, uris: string[]): Pr
   return playlistUri;
 }
 
+type ExistingPlaylistEntry = {
+  uri: string;
+  uid?: string;
+};
+
+async function getExistingPlaylistEntries(playlistUri: string): Promise<ExistingPlaylistEntry[]> {
+  const platform = getPlatform();
+  const entries: ExistingPlaylistEntry[] = [];
+  const pageSize = 200;
+  let offset = 0;
+
+  try {
+    while (true) {
+      const res = await platform.PlaylistAPI.getPlaylist(playlistUri, {}, { limit: pageSize, offset });
+      const items = res?.contents?.items || [];
+      const total = res?.contents?.totalLength ?? items.length;
+      for (const item of items) {
+        if (item?.uri) {
+          entries.push({ uri: item.uri, uid: item.uid });
+        }
+      }
+      if (items.length === 0 || offset + items.length >= total) break;
+      offset += items.length;
+    }
+    return entries;
+  } catch {
+    const existingRes = await platform.PlaylistAPI.getContents(playlistUri, { limit: 5000, offset: 0 });
+    return (existingRes?.items || [])
+      .filter((item: any) => Boolean(item?.uri))
+      .map((item: any) => ({ uri: item.uri, uid: item.uid }));
+  }
+}
+
+function planPlaylistWrite(
+  existingEntries: ExistingPlaylistEntry[],
+  uris: string[],
+  mode: "append" | "replace",
+  skipDuplicates: boolean
+): { toAdd: string[]; skippedCount: number } {
+  if (mode === "replace" || !skipDuplicates) {
+    return { toAdd: uris, skippedCount: 0 };
+  }
+  const existingSet = new Set(existingEntries.map((item) => item.uri));
+  const toAdd = uris.filter((uri) => !existingSet.has(uri));
+  return {
+    toAdd,
+    skippedCount: uris.length - toAdd.length,
+  };
+}
+
+export async function previewPlaylistUpdate(
+  playlistUri: string,
+  uris: string[],
+  mode: "append" | "replace",
+  skipDuplicates: boolean
+): Promise<{ existingCount: number; toAddCount: number; skippedCount: number }> {
+  const existingEntries = await getExistingPlaylistEntries(playlistUri);
+  const { toAdd, skippedCount } = planPlaylistWrite(existingEntries, uris, mode, skipDuplicates);
+  return {
+    existingCount: existingEntries.length,
+    toAddCount: toAdd.length,
+    skippedCount,
+  };
+}
+
 export async function updateExistingPlaylist(
   playlistUri: string,
   uris: string[],
   mode: "append" | "replace",
   skipDuplicates: boolean
-): Promise<number> {
+): Promise<{ added: number; skipped: number }> {
   const platform = getPlatform();
-  const existingRes = await platform.PlaylistAPI.getContents(playlistUri, { limit: 5000, offset: 0 });
-  const existingItems = existingRes?.items || [];
+  const existingEntries = await getExistingPlaylistEntries(playlistUri);
 
-  if (mode === "replace" && existingItems.length > 0) {
-    for (let i = 0; i < existingItems.length; i += 100) {
-      const chunk = existingItems.slice(i, i + 100).map((item: any) => ({
+  if (mode === "replace" && existingEntries.length > 0) {
+    for (let i = 0; i < existingEntries.length; i += 100) {
+      const chunk = existingEntries.slice(i, i + 100).map((item) => ({
         uri: item.uri,
         uid: item.uid,
       }));
@@ -537,11 +601,7 @@ export async function updateExistingPlaylist(
     }
   }
 
-  let toAdd = uris;
-  if (mode === "append" && skipDuplicates) {
-    const existingSet = new Set(existingItems.map((item: any) => item.uri));
-    toAdd = uris.filter((uri) => !existingSet.has(uri));
-  }
+  const { toAdd, skippedCount } = planPlaylistWrite(existingEntries, uris, mode, skipDuplicates);
 
   for (let i = 0; i < toAdd.length; i += 100) {
     const chunk = toAdd.slice(i, i + 100);
@@ -550,7 +610,7 @@ export async function updateExistingPlaylist(
     }
   }
 
-  return toAdd.length;
+  return { added: toAdd.length, skipped: skippedCount };
 }
 
 export async function playTrackList(uris: string[], startUri?: string): Promise<void> {

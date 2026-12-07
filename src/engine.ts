@@ -321,7 +321,8 @@ export async function executeWorkflow(
           result = getSingleInput().slice(offset, offset + count);
           break;
         }
-        case "output": {
+        case "output":
+        case "addToPlaylist": {
           result = getSingleInput();
           break;
         }
@@ -336,8 +337,8 @@ export async function executeWorkflow(
     }
   }
 
-  // Prefer explicit Output nodes; otherwise merge leaf nodes that have outgoingDegree === 0
-  const outputNodes = order.filter((n) => n.type === "output");
+  // Prefer explicit Output / Add-to-Playlist nodes; otherwise merge leaf nodes that have outgoingDegree === 0
+  const outputNodes = order.filter((n) => n.type === "output" || n.type === "addToPlaylist");
   let finalTracks: TrackItem[] = [];
 
   if (outputNodes.length > 0) {

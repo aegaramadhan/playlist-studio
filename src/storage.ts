@@ -113,6 +113,7 @@ export function createDefaultNodeData<T extends NodeType>(type: T): NodeDataMap[
     sort: { field: "addedAt", direction: "desc" },
     limit: { count: 50, offset: 0 },
     output: { label: "Final Playlist" },
+    addToPlaylist: { targets: [], mode: "append", skipDuplicates: true },
   };
   return structuredClone(defaults[type]);
 }

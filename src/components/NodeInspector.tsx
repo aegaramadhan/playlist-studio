@@ -1,13 +1,15 @@
 import SpicetifyReact from "react";
-import { getNodeMeta, getT } from "../i18n";
+import { fmt, getNodeMeta, getT } from "../i18n";
 import { getLibraryPlaylists, searchCatalog } from "../spotifyApi";
 import type {
   CatalogSearchResult,
   Language,
   NodeExecutionMeta,
+  PendingPlaylistPlan,
   PlaylistSummary,
   StudioNode,
 } from "../types";
+import { PlaylistMultiPicker } from "./PlaylistMultiPicker";
 
 const React = SpicetifyReact;
 const { useEffect, useState } = React;
@@ -16,6 +18,9 @@ type NodeInspectorProps = {
   lang: Language;
   node: StudioNode | null;
   execMeta?: NodeExecutionMeta;
+  pendingPlan?: PendingPlaylistPlan;
+  applyingNodeId?: string | null;
+  onApplyPendingPlan?: (nodeId: string) => Promise<void>;
   onChangeData: (nodeId: string, patch: Record<string, any>, recordHistory?: boolean) => void;
   onDisconnectNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -26,6 +31,9 @@ export function NodeInspector({
   lang,
   node,
   execMeta,
+  pendingPlan,
+  applyingNodeId,
+  onApplyPendingPlan,
   onChangeData,
   onDisconnectNode,
   onDeleteNode,
@@ -746,6 +754,81 @@ export function NodeInspector({
                 onChange={(e) => update({ label: e.target.value })}
               />
             </div>
+          );
+        })()}
+
+        {node.type === "addToPlaylist" && (() => {
+          const d = node.data as StudioNode<"addToPlaylist">["data"];
+          const isApplying = applyingNodeId === node.id;
+          const hasUnapplied = Boolean(pendingPlan && pendingPlan.playlists.some((p) => !p.applied));
+          return (
+            <>
+              <PlaylistMultiPicker
+                lang={lang}
+                idPrefix={`ps-node-mpl-${node.id}`}
+                selectedTargets={d.targets || []}
+                onChangeTargets={(targets) => update({ targets }, true)}
+              />
+
+              <div className="ps-field">
+                <label htmlFor="ps-node-update-mode">{t.modals.updateMode}</label>
+                <select
+                  id="ps-node-update-mode"
+                  value={d.mode}
+                  onChange={(e) => update({ mode: e.target.value as "append" | "replace" }, true)}
+                >
+                  <option value="append">{t.modals.updateAppend}</option>
+                  <option value="replace">{t.modals.updateReplace}</option>
+                </select>
+              </div>
+
+              {d.mode === "append" && (
+                <label className="ps-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={d.skipDuplicates}
+                    onChange={(e) => update({ skipDuplicates: e.target.checked }, true)}
+                  />
+                  <span>{t.modals.skipDuplicates}</span>
+                </label>
+              )}
+
+              {pendingPlan && pendingPlan.playlists.length > 0 && (
+                <div className="ps-dryrun-box">
+                  <div className="ps-dryrun-title">{t.inspector.pendingDryRunTitle}</div>
+                  <div className="ps-dryrun-list">
+                    {pendingPlan.playlists.map((pl) => (
+                      <div key={pl.uri} className="ps-dryrun-row">
+                        <span className="ps-dryrun-name single-line">{pl.name}</span>
+                        <span className="ps-dryrun-stat">
+                          {pl.applied
+                            ? t.inspector.appliedBadge
+                            : pendingPlan.mode === "replace"
+                            ? fmt(t.inspector.previewReplace, {
+                                n: pl.toAddCount,
+                                existing: pl.existingCount,
+                              })
+                            : fmt(t.inspector.previewAddSkip, {
+                                add: pl.toAddCount,
+                                skip: pl.skippedCount,
+                              })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {hasUnapplied && onApplyPendingPlan && (
+                    <button
+                      type="button"
+                      className="ps-btn-primary"
+                      disabled={isApplying}
+                      onClick={() => onApplyPendingPlan(node.id)}
+                    >
+                      {isApplying ? t.inspector.applyingPlaylists : t.inspector.applyToPlaylists}
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           );
         })()}
       </div>

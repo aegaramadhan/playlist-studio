@@ -13,6 +13,7 @@ import {
   UndoIcon,
 } from "./components/Icons";
 import {
+  AddToExistingPlaylistsModal,
   ConfirmDialog,
   HelpModal,
   InspectNodeModal,
@@ -31,6 +32,7 @@ import {
   createPlaylistWithTracks,
   getTrackSummariesByUris,
   playTrackList,
+  previewPlaylistUpdate,
   resolveEntitySummary,
   updateExistingPlaylist,
 } from "./spotifyApi";
@@ -48,6 +50,8 @@ import type {
   Language,
   NodeExecutionMeta,
   NodeType,
+  PendingPlaylistPlan,
+  PlaylistTargetRef,
   SavedWorkflow,
   StudioEdge,
   StudioNode,
@@ -179,6 +183,9 @@ export default function App() {
   const [nodeMeta, setNodeMeta] = useState<Record<string, NodeExecutionMeta>>({});
   const [nodeTracks, setNodeTracks] = useState<Record<string, TrackItem[]>>({});
   const [resultTracks, setResultTracks] = useState<TrackItem[]>([]);
+  const [pendingPlans, setPendingPlans] = useState<PendingPlaylistPlan[]>([]);
+  const [applyingNodeId, setApplyingNodeId] = useState<string | null>(null);
+  const [applyingAllPlans, setApplyingAllPlans] = useState(false);
   const [inspectNodeId, setInspectNodeId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -187,6 +194,8 @@ export default function App() {
   const [saveWfOpen, setSaveWfOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [savePlOpen, setSavePlOpen] = useState(false);
+  const [addExistingOpen, setAddExistingOpen] = useState(false);
+  const [modalTargetTracks, setModalTargetTracks] = useState<TrackItem[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -322,6 +331,7 @@ export default function App() {
       setNodes((prev) =>
         prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...patch } as any } : n))
       );
+      setPendingPlans((prev) => (prev.some((p) => p.nodeId === nodeId) ? prev.filter((p) => p.nodeId !== nodeId) : prev));
     },
     [pushHistory]
   );
@@ -883,12 +893,70 @@ export default function App() {
     setIsRunning(true);
     setNodeMeta({});
     setNodeTracks({});
+    setPendingPlans([]);
     try {
       const res = await executeWorkflow(nodes, edges, (id, meta) => {
         setNodeMeta((prev) => ({ ...prev, [id]: meta }));
       });
       setNodeTracks(res.nodeTracks);
       setResultTracks(res.tracks);
+
+      const addNodes = nodes.filter(
+        (n): n is StudioNode<"addToPlaylist"> =>
+          n.type === "addToPlaylist" && ((n.data as StudioNode<"addToPlaylist">["data"]).targets?.length || 0) > 0
+      );
+
+      if (addNodes.length > 0) {
+        const builtPlans = await Promise.all(
+          addNodes.map(async (node): Promise<PendingPlaylistPlan> => {
+            const d = node.data;
+            const incoming = res.nodeTracks[node.id] || [];
+            const uris = incoming.map((tr) => tr.uri);
+            const playlists = await Promise.all(
+              d.targets.map(async (target) => {
+                try {
+                  const preview = await previewPlaylistUpdate(
+                    target.uri,
+                    uris,
+                    d.mode,
+                    d.skipDuplicates
+                  );
+                  return {
+                    uri: target.uri,
+                    name: target.name,
+                    image: target.image,
+                    existingCount: preview.existingCount,
+                    toAddCount: preview.toAddCount,
+                    skippedCount: preview.skippedCount,
+                    applied: false,
+                  };
+                } catch (err: any) {
+                  return {
+                    uri: target.uri,
+                    name: target.name,
+                    image: target.image,
+                    existingCount: 0,
+                    toAddCount: uris.length,
+                    skippedCount: 0,
+                    applied: false,
+                    error: err?.message,
+                  };
+                }
+              })
+            );
+            return {
+              nodeId: node.id,
+              nodeTitle: getNodeMeta(lang, node.type).title,
+              mode: d.mode,
+              skipDuplicates: d.skipDuplicates,
+              tracks: incoming,
+              playlists,
+            };
+          })
+        );
+        setPendingPlans(builtPlans);
+      }
+
       notify(fmt(t.notifications.executed, { n: res.tracks.length }));
       setTab("result");
     } catch (err: any) {
@@ -929,6 +997,7 @@ export default function App() {
     setSelectedNodeIds([]);
     setNodeMeta({});
     setNodeTracks({});
+    setPendingPlans([]);
     setTab("editor");
     notify(fmt(t.notifications.workflowLoaded, { name: wf.name }));
   };
@@ -981,63 +1050,168 @@ export default function App() {
     }
   };
 
-  const handlePlayAll = async (startUri?: string) => {
-    if (resultTracks.length === 0) {
+  const handlePlayTracks = async (tracksToPlay: TrackItem[], startUri?: string) => {
+    if (tracksToPlay.length === 0) {
       notify(t.notifications.nothingToPlay, true);
       return;
     }
     try {
       await playTrackList(
-        resultTracks.map((tr) => tr.uri),
+        tracksToPlay.map((tr) => tr.uri),
         startUri
       );
-      notify(fmt(t.notifications.playing, { n: resultTracks.length }));
+      notify(fmt(t.notifications.playing, { n: tracksToPlay.length }));
     } catch (err: any) {
       notify(err?.message || "Playback failed", true);
     }
   };
 
-  const handleAddToQueue = async () => {
-    if (resultTracks.length === 0) {
+  const handleAddToQueue = async (tracksToQueue: TrackItem[]) => {
+    if (tracksToQueue.length === 0) {
       notify(t.notifications.nothingToPlay, true);
       return;
     }
     try {
-      await addTracksToQueue(resultTracks.map((tr) => tr.uri));
-      notify(fmt(t.notifications.queued, { n: Math.min(100, resultTracks.length) }));
+      await addTracksToQueue(tracksToQueue.map((tr) => tr.uri));
+      notify(fmt(t.notifications.queued, { n: Math.min(100, tracksToQueue.length) }));
     } catch (err: any) {
       notify(err?.message || "Queue failed", true);
     }
   };
 
   const handleSaveNewPlaylist = async (name: string) => {
+    const target = modalTargetTracks.length > 0 ? modalTargetTracks : resultTracks;
     try {
       await createPlaylistWithTracks(
         name,
-        resultTracks.map((tr) => tr.uri)
+        target.map((tr) => tr.uri)
       );
-      notify(fmt(t.notifications.playlistCreated, { name, n: resultTracks.length }));
+      notify(fmt(t.notifications.playlistCreated, { name, n: target.length }));
     } catch (err: any) {
       notify(fmt(t.notifications.playlistError, { err: err?.message || "Unknown" }), true);
     }
   };
 
-  const handleUpdateExistingPlaylist = async (
-    uri: string,
-    name: string,
+  const applyTargetsBatch = async (
+    targets: { uri: string; name: string }[],
+    uris: string[],
+    mode: "append" | "replace",
+    skipDupes: boolean
+  ): Promise<{ totalAdded: number; totalSkipped: number; updatedCount: number }> => {
+    let totalAdded = 0;
+    let totalSkipped = 0;
+    let updatedCount = 0;
+    for (const target of targets) {
+      const res = await updateExistingPlaylist(target.uri, uris, mode, skipDupes);
+      totalAdded += res.added;
+      totalSkipped += res.skipped;
+      updatedCount += 1;
+    }
+    return { totalAdded, totalSkipped, updatedCount };
+  };
+
+  const handleBatchUpdateExistingPlaylists = async (
+    targets: PlaylistTargetRef[],
     mode: "append" | "replace",
     skipDupes: boolean
   ) => {
+    const targetTracks = modalTargetTracks.length > 0 ? modalTargetTracks : resultTracks;
+    if (targetTracks.length === 0 || targets.length === 0) return;
     try {
-      const added = await updateExistingPlaylist(
-        uri,
-        resultTracks.map((tr) => tr.uri),
+      const { totalAdded, totalSkipped, updatedCount } = await applyTargetsBatch(
+        targets,
+        targetTracks.map((tr) => tr.uri),
         mode,
         skipDupes
       );
-      notify(fmt(t.notifications.playlistUpdated, { name, n: added }));
+      notify(
+        fmt(t.notifications.playlistsBatchUpdated, {
+          count: updatedCount,
+          added: totalAdded,
+          skipped: totalSkipped,
+        })
+      );
     } catch (err: any) {
       notify(fmt(t.notifications.playlistError, { err: err?.message || "Unknown" }), true);
+    }
+  };
+
+  const handleApplyPendingPlan = async (nodeId: string) => {
+    const plan = pendingPlans.find((p) => p.nodeId === nodeId);
+    if (!plan) return;
+    const unapplied = plan.playlists.filter((p) => !p.applied);
+    if (unapplied.length === 0) return;
+
+    setApplyingNodeId(nodeId);
+    try {
+      const { totalAdded, totalSkipped, updatedCount } = await applyTargetsBatch(
+        unapplied,
+        plan.tracks.map((tr) => tr.uri),
+        plan.mode,
+        plan.skipDuplicates
+      );
+      setPendingPlans((prev) =>
+        prev.map((p) =>
+          p.nodeId === nodeId
+            ? {
+                ...p,
+                playlists: p.playlists.map((pl) => ({ ...pl, applied: true })),
+              }
+            : p
+        )
+      );
+      notify(
+        fmt(t.notifications.playlistsBatchUpdated, {
+          count: updatedCount,
+          added: totalAdded,
+          skipped: totalSkipped,
+        })
+      );
+    } catch (err: any) {
+      notify(fmt(t.notifications.playlistError, { err: err?.message || "Unknown" }), true);
+    } finally {
+      setApplyingNodeId(null);
+    }
+  };
+
+  const handleApplyAllPendingPlans = async () => {
+    const unappliedPlans = pendingPlans.filter((p) => p.playlists.some((pl) => !pl.applied));
+    if (unappliedPlans.length === 0) return;
+
+    setApplyingAllPlans(true);
+    let totalAdded = 0;
+    let totalSkipped = 0;
+    let updatedCount = 0;
+    try {
+      for (const plan of unappliedPlans) {
+        const unapplied = plan.playlists.filter((pl) => !pl.applied);
+        const res = await applyTargetsBatch(
+          unapplied,
+          plan.tracks.map((tr) => tr.uri),
+          plan.mode,
+          plan.skipDuplicates
+        );
+        totalAdded += res.totalAdded;
+        totalSkipped += res.totalSkipped;
+        updatedCount += res.updatedCount;
+      }
+      setPendingPlans((prev) =>
+        prev.map((p) => ({
+          ...p,
+          playlists: p.playlists.map((pl) => ({ ...pl, applied: true })),
+        }))
+      );
+      notify(
+        fmt(t.notifications.playlistsBatchUpdated, {
+          count: updatedCount,
+          added: totalAdded,
+          skipped: totalSkipped,
+        })
+      );
+    } catch (err: any) {
+      notify(fmt(t.notifications.playlistError, { err: err?.message || "Unknown" }), true);
+    } finally {
+      setApplyingAllPlans(false);
     }
   };
 
@@ -1238,6 +1412,9 @@ export default function App() {
               lang={lang}
               node={selectedNode}
               execMeta={selectedNode ? nodeMeta[selectedNode.id] : undefined}
+              pendingPlan={selectedNode ? pendingPlans.find((p) => p.nodeId === selectedNode.id) : undefined}
+              applyingNodeId={applyingNodeId}
+              onApplyPendingPlan={handleApplyPendingPlan}
               onChangeData={handleChangeNodeData}
               onDisconnectNode={handleDisconnectNode}
               onDeleteNode={(id) => handleDeleteNodes([id])}
@@ -1248,10 +1425,21 @@ export default function App() {
           <ResultView
             lang={lang}
             tracks={resultTracks}
+            pendingPlans={pendingPlans}
+            applyingAllPlans={applyingAllPlans}
+            onApplyAllPendingPlans={handleApplyAllPendingPlans}
+            onDismissPendingPlans={() => setPendingPlans([])}
             onGoToEditor={() => setTab("editor")}
-            onPlayAll={handlePlayAll}
+            onPlayTracks={handlePlayTracks}
             onAddToQueue={handleAddToQueue}
-            onOpenSavePlaylist={() => setSavePlOpen(true)}
+            onOpenAddToExisting={(selectedTracks) => {
+              setModalTargetTracks(selectedTracks);
+              setAddExistingOpen(true);
+            }}
+            onOpenSaveNewPlaylist={(selectedTracks) => {
+              setModalTargetTracks(selectedTracks);
+              setSavePlOpen(true);
+            }}
             onRemoveTrack={(idx) =>
               setResultTracks((prev) => prev.filter((_, i) => i !== idx))
             }
@@ -1292,10 +1480,17 @@ export default function App() {
         open={savePlOpen}
         lang={lang}
         defaultName={workflowName}
-        trackCount={resultTracks.length}
+        trackCount={(modalTargetTracks.length > 0 ? modalTargetTracks : resultTracks).length}
         onClose={() => setSavePlOpen(false)}
         onSaveNew={handleSaveNewPlaylist}
-        onUpdateExisting={handleUpdateExistingPlaylist}
+      />
+
+      <AddToExistingPlaylistsModal
+        open={addExistingOpen}
+        lang={lang}
+        trackCount={(modalTargetTracks.length > 0 ? modalTargetTracks : resultTracks).length}
+        onClose={() => setAddExistingOpen(false)}
+        onApply={handleBatchUpdateExistingPlaylists}
       />
 
       <SettingsModal
@@ -1324,6 +1519,7 @@ export default function App() {
           setSelectedNodeIds([]);
           setNodeMeta({});
           setNodeTracks({});
+          setPendingPlans([]);
         }}
       />
 

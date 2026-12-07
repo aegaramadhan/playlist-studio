@@ -37,7 +37,8 @@ export type NodeType =
   | "shuffle"
   | "sort"
   | "limit"
-  | "output";
+  | "output"
+  | "addToPlaylist";
 
 export type LikedSongsData = {
   limit: number;
@@ -126,6 +127,38 @@ export type OutputNodeData = {
   label: string;
 };
 
+export type PlaylistTargetRef = {
+  uri: string;
+  name: string;
+  image?: string;
+};
+
+export type AddToPlaylistData = {
+  targets: PlaylistTargetRef[];
+  mode: "append" | "replace";
+  skipDuplicates: boolean;
+};
+
+export type PendingPlaylistTargetPreview = {
+  uri: string;
+  name: string;
+  image?: string;
+  existingCount: number;
+  toAddCount: number;
+  skippedCount: number;
+  applied?: boolean;
+  error?: string;
+};
+
+export type PendingPlaylistPlan = {
+  nodeId: string;
+  nodeTitle: string;
+  mode: "append" | "replace";
+  skipDuplicates: boolean;
+  tracks: TrackItem[];
+  playlists: PendingPlaylistTargetPreview[];
+};
+
 export type NodeDataMap = {
   likedSongs: LikedSongsData;
   playlist: PlaylistNodeData;
@@ -145,6 +178,7 @@ export type NodeDataMap = {
   sort: SortNodeData;
   limit: LimitNodeData;
   output: OutputNodeData;
+  addToPlaylist: AddToPlaylistData;
 };
 
 export type StudioNode<T extends NodeType = NodeType> = {
